@@ -8,15 +8,25 @@ import {
   buildFriendlyErrorSummary,
   classifyConversionFailure
 } from '../utils/ffmpeg';
-import { makeId, safeDownloadName, formatBytes } from '../utils/video';
+import { makeId, safeDownloadName } from '../utils/video';
 import { trackEvent } from '../utils/analytics';
 
-export function useFFmpegQueue(speedMode) {
+export function useFFmpegQueue() {
   const ffmpegRef = useRef(null);
+  const cancelledRef = useRef(false);
+  const busyRef = useRef(false);
+  const [stage, setStage] = useState('');
+  const [elapsed, setElapsed] = useState(0);
+  const [isBusy, setIsBusy] = useState(false);
+  useEffect(() => {
+    if (!isBusy) return;
+    const start = Date.now();
+    const timer = setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => clearInterval(timer);
+  }, [isBusy]);
   const ffmpegLogRef = useRef([]);
   const activeItemIdRef = useRef(null);
   const [queue, setQueue] = useState([]);
-  const [isBusy, setIsBusy] = useState(false);
   const [engineStatus, setEngineStatus] = useState('idle');
   const [engineMessage, setEngineMessage] = useState('');
   const [notice, setNotice] = useState('');
@@ -29,6 +39,7 @@ export function useFFmpegQueue(speedMode) {
 
   useEffect(() => {
     return () => {
+      ffmpegRef.current?.terminate();
       queueRef.current.forEach((item) => {
         if (item.downloadUrl) URL.revokeObjectURL(item.downloadUrl);
       });
@@ -39,6 +50,7 @@ export function useFFmpegQueue(speedMode) {
     if (ffmpegRef.current) return ffmpegRef.current;
     if (engineStatus === 'loading') throw new Error('Engine is still loading.');
 
+    setStage('Loading converter');
     setEngineStatus('loading');
     setEngineMessage('Loading the converter for the first time...');
 
@@ -46,13 +58,14 @@ export function useFFmpegQueue(speedMode) {
       const ffmpeg = await createFFmpeg(({ progress }) => {
         const id = activeItemIdRef.current;
         if (!id) return;
-        const nextProgress = Math.max(0, Math.min(100, Math.round(progress * 100)));
+        const nextProgress = Math.max(0, Math.min(99, Math.round(progress * 100)));
         setQueue((prev) =>
           prev.map((item) =>
             item.id === id ? { ...item, progress: Math.max(item.progress, nextProgress) } : item
           )
         );
-      });
+      }, (engine) => { ffmpegRef.current = engine; });
+      if (cancelledRef.current) throw new Error('Conversion cancelled');
 
       ffmpeg.on('log', ({ message, type }) => {
         if (!message || (type !== 'stderr' && type !== 'stdout')) return;
@@ -65,7 +78,9 @@ export function useFFmpegQueue(speedMode) {
       setEngineMessage('Converter ready.');
       return ffmpeg;
     } catch (error) {
-      setEngineStatus('error');
+      ffmpegRef.current?.terminate();
+      ffmpegRef.current = null;
+      setEngineStatus(cancelledRef.current ? 'idle' : 'error');
       setEngineMessage('Could not load the converter in this browser.');
       throw error;
     }
@@ -77,7 +92,6 @@ export function useFFmpegQueue(speedMode) {
 
     const valid = picked.filter((file) => ACCEPT_PATTERN.test(file.name));
     const invalidCount = picked.length - valid.length;
-    const totalInputBytes = valid.reduce((total, file) => total + file.size, 0);
 
     if (invalidCount > 0) {
       trackEvent('file_rejected', {
@@ -88,7 +102,12 @@ export function useFFmpegQueue(speedMode) {
 
     const existing = new Set(queueRef.current.map((item) => `${item.file.name}:${item.file.size}`));
     const additions = valid
-      .filter((file) => !existing.has(`${file.name}:${file.size}`))
+      .filter((file) => {
+        const key = `${file.name}:${file.size}`;
+        if (existing.has(key)) return false;
+        existing.add(key);
+        return true;
+      })
       .map((file) => ({
         id: makeId(),
         file,
@@ -111,7 +130,7 @@ export function useFFmpegQueue(speedMode) {
     if (additions.length > 0) {
       trackEvent('files_added', {
         file_count: additions.length,
-        total_input_mb: Math.round(totalInputBytes / (1024 * 1024)),
+        total_input_mb: Math.round(additions.reduce((total, item) => total + item.file.size, 0) / (1024 * 1024)),
         invalid_count: invalidCount,
         duplicate_count: duplicateCount
       });
@@ -126,8 +145,6 @@ export function useFFmpegQueue(speedMode) {
     const inputName = `input-${item.id}.mov`;
     const outputName = `output-${item.id}.mp4`;
 
-    await ffmpeg.writeFile(inputName, await fetchFile(item.file));
-
     const logTail = () => {
       const lines = ffmpegLogRef.current.filter(Boolean);
       if (!lines.length) return '';
@@ -137,8 +154,16 @@ export function useFFmpegQueue(speedMode) {
     const plans = buildConversionPlans(inputName, outputName, currentSpeedMode);
 
     try {
-      const methodUsed = await tryCommands(ffmpeg, plans, logTail);
+      setStage('Reading video');
+      await ffmpeg.writeFile(inputName, await fetchFile(item.file));
+      const methodUsed = await tryCommands(ffmpeg, plans, logTail, (label) => {
+        setStage(label.includes('copy') ? 'Copying video' : 'Converting video');
+        ffmpegLogRef.current = [];
+        setQueue(prev => prev.map(entry => entry.id === item.id ? {...entry, progress: 0} : entry));
+      }, () => cancelledRef.current);
+      setStage('Preparing download');
       const data = await ffmpeg.readFile(outputName);
+      if (cancelledRef.current) throw new Error('Conversion cancelled');
       if (!(data instanceof Uint8Array) || data.byteLength === 0) {
         throw new Error(logTail() ? `No output. ${logTail()}` : 'No output produced.');
       }
@@ -174,7 +199,10 @@ export function useFFmpegQueue(speedMode) {
       .filter((item) => item.status === 'queued' || item.status === 'error')
       .map((item) => item.id);
 
-    if (!pendingIds.length || isBusy) return;
+    if (!pendingIds.length || busyRef.current) return;
+    busyRef.current = true;
+    cancelledRef.current = false;
+    setElapsed(0);
 
     trackEvent('conversion_started', {
       file_count: pendingIds.length,
@@ -186,6 +214,7 @@ export function useFFmpegQueue(speedMode) {
 
     try {
       for (const id of pendingIds) {
+        if (cancelledRef.current) break;
         const item = queueRef.current.find((entry) => entry.id === id);
         if (!item) continue;
 
@@ -193,13 +222,17 @@ export function useFFmpegQueue(speedMode) {
         setActiveFileName(item.file.name);
         setQueue((prev) =>
           prev.map((entry) =>
-            entry.id === id ? { ...entry, status: 'converting', progress: Math.max(entry.progress, 1), error: '', errorDetails: '' } : entry
+            entry.id === id ? { ...entry, status: 'converting', progress: 0, error: '', errorDetails: '' } : entry
           )
         );
 
         try {
           await runConversionForItem(item, currentSpeedMode);
         } catch (error) {
+          if (cancelledRef.current) {
+            setQueue(prev => prev.map(entry => entry.id === id ? {...entry, status: 'queued', progress: 0} : entry));
+            break;
+          }
           const details = normalizeErrorMessage(error);
           trackEvent('conversion_failed', {
             mode: currentSpeedMode,
@@ -219,6 +252,8 @@ export function useFFmpegQueue(speedMode) {
       activeItemIdRef.current = null;
       setActiveFileName('');
       setIsBusy(false);
+      busyRef.current = false;
+      setStage('');
     }
   };
 
@@ -242,7 +277,18 @@ export function useFFmpegQueue(speedMode) {
     setNotice('Queue cleared.');
   };
 
+  const cancelConversion = () => {
+    cancelledRef.current = true;
+    ffmpegRef.current?.terminate();
+    ffmpegRef.current = null;
+    setEngineStatus('idle');
+    setEngineMessage('');
+    setNotice('Conversion cancelled. You can try again.');
+    trackEvent('conversion_cancelled');
+  };
+
   return {
+    stage, elapsed, cancelConversion,
     queue,
     isBusy,
     engineStatus,

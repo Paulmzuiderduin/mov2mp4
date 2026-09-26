@@ -47,12 +47,14 @@ export default function ConverterPanel({
           <p>or choose files manually</p>
         </div>
 
+        <details className="advanced-options"><summary>Conversion options</summary>
         <div className="speed-mode" aria-label="Conversion mode">
           <span className="speed-label">Mode</span>
           <button
             type="button"
             className={`mode-pill ${speedMode === 'fastest' ? 'is-active' : ''}`}
             onClick={() => setSpeedMode('fastest')}
+            aria-pressed={speedMode === 'fastest'}
             disabled={isBusy}
           >
             Fastest (recommended)
@@ -61,19 +63,20 @@ export default function ConverterPanel({
             type="button"
             className={`mode-pill ${speedMode === 'balanced' ? 'is-active' : ''}`}
             onClick={() => setSpeedMode('balanced')}
+            aria-pressed={speedMode === 'balanced'}
             disabled={isBusy}
           >
-            Balanced
+            Best compatibility
           </button>
         </div>
 
-        <p className="speed-note">{modeDescription}</p>
+        <p className="speed-note">{modeDescription}</p></details>
 
         <div className="actions">
           <button
             type="button"
             onClick={triggerPicker}
-            className="button button-secondary choose-cta"
+            className={`button ${hasItems ? 'button-secondary' : 'button-primary'} choose-cta`}
           >
             Choose files
           </button>
@@ -114,7 +117,7 @@ export default function ConverterPanel({
           type="file"
           accept=".mov,video/quicktime"
           multiple
-          onChange={(event) => onAddFiles(event.target.files)}
+          onChange={(event) => { onAddFiles(event.target.files); event.target.value = ''; }}
           hidden
         />
       </section>

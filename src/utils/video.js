@@ -21,3 +21,13 @@ export function makeId() {
   }
   return `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
+
+export function uniqueArchiveName(outputName, usedNames) {
+  let name = outputName;
+  let suffix = 2;
+  while (usedNames.has(name.toLowerCase())) {
+    name = outputName.replace(/\.mp4$/i, '') + '-' + suffix++ + '.mp4';
+  }
+  usedNames.add(name.toLowerCase());
+  return name;
+}

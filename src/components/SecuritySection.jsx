@@ -1,54 +1,18 @@
 export default function SecuritySection() {
-  const points = [
-    {
-      title: "100% Client-Side",
-      desc: "Conversion happens entirely in your browser. We never see your files, and they never leave your device.",
-      icon: "🔒"
-    },
-    {
-      title: "Powered by WebAssembly",
-      desc: "We use a high-performance port of FFmpeg (the gold standard of video tools) compiled to WASM.",
-      icon: "⚡"
-    },
-    {
-      title: "No Account Required",
-      desc: "Privacy means anonymity. Use the tool instantly without signing up or being tracked.",
-      icon: "👤"
-    },
-    {
-      title: "Secure & Transparent",
-      desc: "By eliminating the server upload step, we eliminate the biggest security risk in video conversion.",
-      icon: "🛡️"
-    }
+  const answers = [
+    ['Does converting MOV to MP4 reduce quality?', 'Fastest mode first copies the existing video and audio into an MP4 container without re-encoding, preserving quality. If copying is not possible, it re-encodes the video. Best compatibility always re-encodes, which can change quality and file size.'],
+    ['Can I convert an iPhone or QuickTime MOV?', 'Yes, you can select MOV videos from your iPhone, Mac, or another device. Support depends on the codecs inside the file and the memory available in your browser. A MOV extension alone does not guarantee compatibility.'],
+    ['Why is a large video taking longer?', 'Conversion uses your device\'s processor and memory. Re-encoding a large or high-resolution video can take several minutes. Keep this tab open and watch the elapsed time. You can cancel and retry with a shorter clip.'],
+    ['Why does my converted MP4 not play?', 'Fastest mode may preserve a codec your player does not support. Try Best compatibility in Conversion options to export H.264 video and AAC audio. This takes longer.'],
+    ['Are my videos uploaded?', 'No. FFmpeg WebAssembly runs locally in your browser using a single-thread conversion engine. Your videos stay on your device. Umami collects website usage and conversion events, including approximate file sizes and error categories, but not filenames or video content.'],
+    ['Is this MOV to MP4 converter free?', 'Yes. There is no account, watermark, or payment required. Browser memory and supported codecs limit which files can be converted.']
   ];
-
-  return (
-    <section className="security-section">
-      <div className="security-header">
-        <p className="status-kicker">Technology & Privacy</p>
-        <h2 className="security-title">How it works behind the scenes</h2>
-        <p className="security-intro">
-          Most online converters require you to upload your personal videos to their servers. 
-          <strong> MOV2MP4 is different.</strong> We bring the software to your browser, not your data to our servers.
-        </p>
-      </div>
-
-      <div className="security-grid">
-        {points.map((point, i) => (
-          <div key={i} className="security-card">
-            <span className="security-icon">{point.icon}</span>
-            <h3>{point.title}</h3>
-            <p>{point.desc}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="security-footer">
-        <p>
-          Technically curious? This tool utilizes <strong>FFmpeg.wasm</strong> and <strong>SharedArrayBuffer</strong> for multi-threaded performance. 
-          Your browser acts as the workstation, ensuring maximum privacy and speed.
-        </p>
-      </div>
-    </section>
-  );
+  return <section className="security-section">
+    <h2>Free MOV to MP4 conversion, explained</h2>
+    <p>Choose your MOV file, select Convert to MP4, then download the result. Conversion happens on your device.</p>
+    <div className="faq-list">{answers.map(([question, answer]) => <details key={question}>
+      <summary>{question}</summary><p>{answer}</p>
+    </details>)}</div>
+    <p className="hint">Made by <a href="https://paulzuiderduin.com/">Paul Zuiderduin</a>. No video upload or account required.</p>
+  </section>;
 }

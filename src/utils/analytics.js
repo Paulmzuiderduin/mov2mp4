@@ -7,7 +7,7 @@ export function trackEvent(name, data = {}) {
   if (!isUmamiAvailable()) return;
 
   try {
-    window.umami.track(name, data);
+    Promise.resolve(window.umami.track(name, data)).catch(() => {});
   } catch {
     // Analytics must never interrupt a conversion.
   }

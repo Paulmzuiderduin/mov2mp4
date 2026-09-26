@@ -725,3 +725,23 @@ button {
 }
 
 
+
+/* Keep the next action and its result together without expanding the desktop workflow. */
+.top-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.results-panel { justify-content: flex-start; gap: 0.65rem; min-width: 0; }
+.results-panel .queue { margin: 0; }
+.results-panel .queue-item { grid-template-columns: minmax(0, 1fr); }
+.results-panel .queue-actions { justify-content: flex-start; }
+.results-panel .queue-actions .button-primary { flex: 1; font-weight: 700; }
+.queue-main h3 { overflow-wrap: anywhere; }
+.converter-sub { white-space: normal; }
+.advanced-options summary { cursor: pointer; font-size: 0.85rem; font-weight: 700; }
+.advanced-options .speed-mode { margin-top: 0.6rem; }
+.faq-list details { border-bottom: 1px solid var(--line); padding: 1rem 0; }
+.faq-list summary { cursor: pointer; font-weight: 700; }
+.faq-list p { color: var(--muted); line-height: 1.6; max-width: 75ch; }
+.security-section { margin-top: 2rem; padding-top: 1.5rem; }
+.error-details p { background: var(--panel-soft); }
+button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
+@media (max-width: 860px) { .top-layout { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }

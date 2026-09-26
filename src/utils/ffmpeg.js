@@ -4,8 +4,9 @@ export const CORE_BASE = '/ffmpeg';
 export const ACCEPT_PATTERN = /\.mov$/i;
 export const LARGE_FILE_THRESHOLD_BYTES = 300 * 1024 * 1024;
 
-export async function createFFmpeg(progressHandler) {
+export async function createFFmpeg(progressHandler, onCreated = () => {}) {
   const ffmpeg = new FFmpeg();
+  onCreated(ffmpeg);
   ffmpeg.on('progress', progressHandler);
   await ffmpeg.load({
     coreURL: `${CORE_BASE}/ffmpeg-core.js`,
@@ -46,7 +47,7 @@ export function buildFriendlyErrorSummary(message, speedMode) {
   }
 
   if (speedMode === 'fastest') {
-    return 'This file could not be converted with the current settings. Try Balanced mode for a slower but more compatible export.';
+    return 'This file could not be converted with the current settings. Try Best compatibility mode for a slower but more compatible export.';
   }
 
   return 'This file could not be converted in the browser. Try a shorter clip or another browser.';
@@ -93,9 +94,11 @@ export function classifyConversionFailure(message) {
   return 'conversion_failed_unknown_reason';
 }
 
-export async function tryCommands(ffmpeg, commands, getLogTail) {
+export async function tryCommands(ffmpeg, commands, getLogTail, onAttempt = () => {}, isCancelled = () => false) {
   let lastError = null;
   for (const command of commands) {
+    if (isCancelled()) throw new Error('Conversion cancelled');
+    onAttempt(command.label);
     try {
       const code = await ffmpeg.exec(command.args);
       if (code !== 0) {
@@ -186,72 +189,13 @@ export function buildConversionPlans(inputName, outputName, speedMode) {
     ];
   }
 
-  return [
-    directCopy,
-    {
-      label: 'Balanced re-encode (H.264/AAC)',
-      args: [
-        '-i',
-        inputName,
-        '-map',
-        '0:v:0',
-        '-map',
-        '0:a?',
-        '-sn',
-        '-dn',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '22',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-movflags',
-        '+faststart',
-        outputName
-      ]
-    },
-    {
-      label: 'Balanced fallback (MPEG4/AAC)',
-      args: [
-        '-i',
-        inputName,
-        '-sn',
-        '-dn',
-        '-c:v',
-        'mpeg4',
-        '-q:v',
-        '5',
-        '-c:a',
-        'aac',
-        '-b:a',
-        '128k',
-        '-movflags',
-        '+faststart',
-        outputName
-      ]
-    },
-    {
-      label: 'No-audio fallback',
-      args: [
-        '-i',
-        inputName,
-        '-an',
-        '-c:v',
-        'libx264',
-        '-preset',
-        'veryfast',
-        '-crf',
-        '23',
-        '-movflags',
-        '+faststart',
-        outputName
-      ]
-    }
-  ];
+  return [{
+    label: 'Compatibility export (H.264/AAC)',
+    args: ['-i', inputName, '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
+      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+      '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '128k',
+      '-movflags', '+faststart', outputName]
+  }];
 }
 
 export function getOverviewStatus(engineStatus, isBusy, queueLength, queuedCount, doneCount, activeFileName) {

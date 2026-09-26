@@ -16,7 +16,7 @@ export default function QueueItem({ item, index, isBusy, onRemove }) {
         <p>
           {formatBytes(item.file.size)} · {statusLabel(item)}
         </p>
-        <div className="progress">
+        <div className="progress" role="progressbar" aria-label="Conversion progress" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
           <span style={{ width: `${item.progress}%` }} />
         </div>
         {item.methodUsed ? (
@@ -36,10 +36,10 @@ export default function QueueItem({ item, index, isBusy, onRemove }) {
             className="button button-primary"
             href={item.downloadUrl}
             download={item.outputName}
-            onClick={() => trackEvent('mp4_downloaded', {
+            onClick={() => { trackEvent('download_clicked', {format: 'mp4', file_count: 1}); trackEvent('mp4_downloaded', {
               method: item.methodUsed || 'unknown',
               input_mb: Math.round(item.file.size / (1024 * 1024))
-            })}
+            }); }}
           >
             Download MP4
           </a>

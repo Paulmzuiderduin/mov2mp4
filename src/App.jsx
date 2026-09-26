@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import { useFFmpegQueue } from './hooks/useFFmpegQueue';
 import { ACCEPT_PATTERN, LARGE_FILE_THRESHOLD_BYTES, getOverviewStatus } from './utils/ffmpeg';
-import { formatBytes } from './utils/video';
+import { formatBytes, uniqueArchiveName } from './utils/video';
 import { trackEvent } from './utils/analytics';
 
 import Hero from './components/Hero';
-import StatusPanel from './components/StatusPanel';
 import ConverterPanel from './components/ConverterPanel';
 import QueueItem from './components/QueueItem';
 import SecuritySection from './components/SecuritySection';
 
 export default function App() {
+  const resultsRef = useRef(null);
   const [speedMode, setSpeedMode] = useState('fastest');
   const [isDragging, setIsDragging] = useState(false);
   const [theme, setTheme] = useState(() => {
@@ -22,10 +22,10 @@ export default function App() {
   });
 
   const {
+    stage, elapsed, cancelConversion,
     queue,
     isBusy,
     engineStatus,
-    engineMessage,
     notice,
     activeFileName,
     addFiles,
@@ -33,7 +33,7 @@ export default function App() {
     removeItem,
     clearQueue,
     setNotice
-  } = useFFmpegQueue(speedMode);
+  } = useFFmpegQueue();
 
   useEffect(() => {
     const root = document.documentElement;
@@ -50,6 +50,11 @@ export default function App() {
   };
 
   const doneCount = useMemo(() => queue.filter((item) => item.status === 'done').length, [queue]);
+  useEffect(() => {
+    if (doneCount > 0 && window.matchMedia('(max-width: 860px)').matches) {
+      resultsRef.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' });
+    }
+  }, [doneCount]);
   const queuedCount = useMemo(() => queue.filter((item) => item.status === 'queued' || item.status === 'error').length, [queue]);
 
   const largestFile = useMemo(() => {
@@ -69,12 +74,13 @@ export default function App() {
 
     setNotice('Creating ZIP archive...');
     const zip = new JSZip();
+    const names = new Set();
 
     try {
       await Promise.all(finishedItems.map(async (item) => {
         const response = await fetch(item.downloadUrl);
         const blob = await response.blob();
-        zip.file(item.outputName, blob);
+        zip.file(uniqueArchiveName(item.outputName, names), blob);
       }));
 
       const content = await zip.generateAsync({ type: 'blob' });
@@ -87,6 +93,7 @@ export default function App() {
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
       setNotice(`ZIP archive created with ${finishedItems.length} files.`);
+      trackEvent('download_clicked', { format: 'zip', file_count: finishedItems.length });
       trackEvent('zip_downloaded', { file_count: finishedItems.length });
     } catch (error) {
       setNotice('Failed to create ZIP archive.');
@@ -95,7 +102,7 @@ export default function App() {
 
   const modeDescription = speedMode === 'fastest'
     ? 'Recommended for most files. It tries the quickest route first and only re-encodes when needed.'
-    : 'Use this if Fastest fails or if you want a slower, more compatibility-focused export.';
+    : 'Always exports H.264 video and AAC audio for wider playback support. Slower, and may change quality.';
 
   const largeFileNote = largestFile.file.size >= LARGE_FILE_THRESHOLD_BYTES
     ? `Large file detected (${formatBytes(largestFile.file.size)}). Conversion may take longer in this tab.`
@@ -106,9 +113,9 @@ export default function App() {
       <div className="background-orb background-orb-a" />
       <div className="background-orb background-orb-b" />
 
-      <button 
-        className="theme-toggle" 
-        onClick={toggleTheme} 
+      <button
+        className="theme-toggle"
+        onClick={toggleTheme}
         aria-label="Toggle dark mode"
       >
         {theme === 'dark' ? '☀️' : '🌙'}
@@ -118,7 +125,7 @@ export default function App() {
         <Hero />
 
         <section className="top-layout">
-          <ConverterPanel 
+          <ConverterPanel
             isDragging={isDragging}
             setIsDragging={setIsDragging}
             handleDrop={(e) => {
@@ -143,36 +150,35 @@ export default function App() {
             largeFileNote={largeFileNote}
           />
 
-          <StatusPanel 
-            {...overviewStatus}
-            queuedCount={queuedCount}
-            doneCount={doneCount}
-            engineStatus={engineStatus}
-          />
+          <section ref={resultsRef} className="status-panel results-panel">
+            <div aria-live="polite">
+              <p className="status-kicker">Your videos</p>
+              <h2 className="status-title">{isBusy ? stage || 'Starting converter' : overviewStatus.title}</h2>
+              <p className="status-detail">{isBusy ? elapsed + 's elapsed. Keep this tab open.' : overviewStatus.detail}</p>
+            </div>
+            {isBusy && <button className="button button-secondary" onClick={cancelConversion}>Cancel conversion</button>}
+            {notice && <p className="hint" role="status">{notice}</p>}
+            <section className="queue">
+              {queue.length === 0 ? (
+                <article className="empty-card">
+                  <h2>No files yet</h2>
+                  <p>Add one or more .MOV files to start the conversion.</p>
+                </article>
+              ) : (
+                queue.map((item, index) => (
+                  <QueueItem
+                    key={item.id}
+                    item={item}
+                    index={index}
+                    isBusy={isBusy}
+                    onRemove={removeItem}
+                  />
+                ))
+              )}
+            </section>
+
+          </section>
         </section>
-
-        {engineMessage ? <p className="hint">{engineMessage}</p> : null}
-        {notice ? <p className="hint">{notice}</p> : null}
-
-        <section className="queue">
-          {queue.length === 0 ? (
-            <article className="empty-card">
-              <h2>No files yet</h2>
-              <p>Add one or more .MOV files to start the conversion.</p>
-            </article>
-          ) : (
-            queue.map((item, index) => (
-              <QueueItem 
-                key={item.id}
-                item={item}
-                index={index}
-                isBusy={isBusy}
-                onRemove={removeItem}
-              />
-            ))
-          )}
-        </section>
-
         <SecuritySection />
       </main>
     </div>
