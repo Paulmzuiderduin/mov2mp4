@@ -1,37 +1,48 @@
 import { useRef } from 'react';
 
-export default function ConverterPanel({ 
-  isDragging, 
-  setIsDragging, 
-  handleDrop, 
-  speedMode, 
-  setSpeedMode, 
-  isBusy, 
-  queuedCount, 
+export default function ConverterPanel({
+  isDragging,
+  setIsDragging,
+  handleDrop,
+  speedMode,
+  setSpeedMode,
+  isBusy,
+  isZipping,
+  queuedCount,
   hasItems,
-  onAddFiles, 
-  onStartConversion, 
+  onAddFiles,
+  onStartConversion,
   onClearQueue,
+  onClearFinished,
   onDownloadAll,
   doneCount,
   modeDescription,
   largeFileNote
 }) {
   const inputRef = useRef(null);
+  const controlsLocked = isBusy || isZipping;
 
   const triggerPicker = () => {
-    if (inputRef.current) inputRef.current.click();
+    if (!controlsLocked && inputRef.current) inputRef.current.click();
   };
 
   return (
     <div
       className={`converter-panel ${isDragging ? 'is-dragging' : ''}`}
       onDragOver={(event) => {
+        if (controlsLocked) return;
         event.preventDefault();
         setIsDragging(true);
       }}
       onDragLeave={() => setIsDragging(false)}
-      onDrop={handleDrop}
+      onDrop={(event) => {
+        if (controlsLocked) {
+          event.preventDefault();
+          setIsDragging(false);
+          return;
+        }
+        handleDrop(event);
+      }}
     >
       <div className="converter-panel-header">
         <p className="converter-kicker">Start Here</p>
@@ -55,7 +66,7 @@ export default function ConverterPanel({
             className={`mode-pill ${speedMode === 'fastest' ? 'is-active' : ''}`}
             onClick={() => setSpeedMode('fastest')}
             aria-pressed={speedMode === 'fastest'}
-            disabled={isBusy}
+            disabled={controlsLocked}
           >
             Fastest (recommended)
           </button>
@@ -64,7 +75,7 @@ export default function ConverterPanel({
             className={`mode-pill ${speedMode === 'balanced' ? 'is-active' : ''}`}
             onClick={() => setSpeedMode('balanced')}
             aria-pressed={speedMode === 'balanced'}
-            disabled={isBusy}
+            disabled={controlsLocked}
           >
             Best compatibility
           </button>
@@ -77,6 +88,7 @@ export default function ConverterPanel({
             type="button"
             onClick={triggerPicker}
             className={`button ${hasItems ? 'button-secondary' : 'button-primary'} choose-cta`}
+            disabled={controlsLocked}
           >
             Choose files
           </button>
@@ -84,7 +96,7 @@ export default function ConverterPanel({
             type="button"
             onClick={onStartConversion}
             className="button button-primary primary-cta"
-            disabled={isBusy || queuedCount === 0}
+            disabled={controlsLocked || queuedCount === 0}
           >
             {isBusy ? 'Converting...' : 'Convert to MP4'}
           </button>
@@ -93,15 +105,26 @@ export default function ConverterPanel({
               type="button"
               onClick={onDownloadAll}
               className="button button-accent"
+              disabled={controlsLocked}
             >
-              Download All (ZIP)
+              {isZipping ? 'Creating ZIP...' : 'Download All (ZIP)'}
+            </button>
+          )}
+          {doneCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearFinished}
+              className="button button-ghost"
+              disabled={controlsLocked}
+            >
+              Clear finished
             </button>
           )}
           <button
             type="button"
             onClick={onClearQueue}
             className="button button-ghost"
-            disabled={!hasItems || isBusy}
+            disabled={!hasItems || controlsLocked}
           >
             Clear
           </button>
@@ -117,6 +140,7 @@ export default function ConverterPanel({
           type="file"
           accept=".mov,video/quicktime"
           multiple
+          disabled={controlsLocked}
           onChange={(event) => { onAddFiles(event.target.files); event.target.value = ''; }}
           hidden
         />

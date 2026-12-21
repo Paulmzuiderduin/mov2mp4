@@ -1,7 +1,7 @@
 import { formatBytes } from '../utils/video';
 import { trackEvent } from '../utils/analytics';
 
-export default function QueueItem({ item, index, isBusy, onRemove }) {
+export default function QueueItem({ item, index, controlsLocked, onRemove }) {
   const statusLabel = (item) => {
     if (item.status === 'done') return 'Ready to download';
     if (item.status === 'converting') return `Converting ${item.progress}%`;
@@ -16,7 +16,7 @@ export default function QueueItem({ item, index, isBusy, onRemove }) {
         <p>
           {formatBytes(item.file.size)} · {statusLabel(item)}
         </p>
-        <div className="progress" role="progressbar" aria-label="Conversion progress" aria-valuenow={item.progress} aria-valuemin={0} aria-valuemax={100}>
+        <div className="progress" role="progressbar" aria-label="Conversion progress" aria-valuenow={item.progress} aria-valuemin="0" aria-valuemax="100">
           <span style={{ width: `${item.progress}%` }} />
         </div>
         {item.methodUsed ? (
@@ -47,7 +47,7 @@ export default function QueueItem({ item, index, isBusy, onRemove }) {
         <button
           type="button"
           className="button button-ghost"
-          disabled={isBusy && item.status === 'converting'}
+          disabled={controlsLocked}
           onClick={() => onRemove(item.id)}
         >
           Remove

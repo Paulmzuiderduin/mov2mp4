@@ -548,6 +548,9 @@ button {
   font-size: 0.78rem;
   line-height: 1.45;
   word-break: break-word;
+  white-space: pre-wrap;
+  max-height: 16rem;
+  overflow: auto;
 }
 
 @keyframes rise {
@@ -741,6 +744,10 @@ button {
 .faq-list summary { cursor: pointer; font-weight: 700; }
 .faq-list p { color: var(--muted); line-height: 1.6; max-width: 75ch; }
 .security-section { margin-top: 2rem; padding-top: 1.5rem; }
+.support-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 1rem; }
+.support-footer .hint { margin: 0; }
+.support-link { display: inline-flex; padding: 0.45rem 0.75rem; border: 1px solid var(--line); border-radius: 999px; color: var(--brand); font-size: 0.82rem; font-weight: 700; text-decoration: none; }
+.support-link:hover { border-color: var(--accent); }
 .error-details p { background: var(--panel-soft); }
 button:focus-visible, a:focus-visible, summary:focus-visible { outline: 3px solid var(--accent); outline-offset: 3px; }
 @media (max-width: 860px) { .top-layout { grid-template-columns: minmax(0, 1fr); } }

@@ -8,7 +8,7 @@
     "dev": "npm run sync:ffmpeg-core && vite",
     "build": "npm run sync:ffmpeg-core && vite build && node scripts/prerender.mjs",
     "preview": "vite preview",
-    "test": "node tests/conversion.mjs"
+    "test": "node tests/policy.mjs && node tests/conversion.mjs"
   },
   "dependencies": {
     "@ffmpeg/core": "^0.12.6",

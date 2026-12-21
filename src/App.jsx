@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import JSZip from 'jszip';
 import { useFFmpegQueue } from './hooks/useFFmpegQueue';
 import { ACCEPT_PATTERN, LARGE_FILE_THRESHOLD_BYTES, getOverviewStatus } from './utils/ffmpeg';
+import { MAX_FILE_SIZE_BYTES, MAX_ZIP_SIZE_BYTES } from './utils/conversionPolicy';
 import { formatBytes, uniqueArchiveName } from './utils/video';
 import { trackEvent } from './utils/analytics';
 
@@ -12,8 +13,10 @@ import SecuritySection from './components/SecuritySection';
 
 export default function App() {
   const resultsRef = useRef(null);
+  const zipBusyRef = useRef(false);
   const [speedMode, setSpeedMode] = useState('fastest');
   const [isDragging, setIsDragging] = useState(false);
+  const [isZipping, setIsZipping] = useState(false);
   const [theme, setTheme] = useState(() => {
     if (typeof window !== 'undefined') {
       return localStorage.getItem('theme') || 'auto';
@@ -31,6 +34,7 @@ export default function App() {
     addFiles,
     startConversion,
     removeItem,
+    clearFinished,
     clearQueue,
     setNotice
   } = useFFmpegQueue();
@@ -56,6 +60,7 @@ export default function App() {
     }
   }, [doneCount]);
   const queuedCount = useMemo(() => queue.filter((item) => item.status === 'queued' || item.status === 'error').length, [queue]);
+  const controlsLocked = isBusy || isZipping;
 
   const largestFile = useMemo(() => {
     return queue.reduce((largest, item) => (item.file.size > largest.file.size ? item : largest), {
@@ -69,19 +74,34 @@ export default function App() {
   );
 
   const handleDownloadAll = async () => {
-    const finishedItems = queue.filter(item => item.status === 'done' && item.downloadUrl);
+    if (controlsLocked) return;
+    const finishedItems = queue.filter((item) => item.status === 'done' && item.downloadUrl);
     if (finishedItems.length === 0) return;
 
+    const totalOutputBytes = finishedItems.reduce((total, item) => total + (item.outputBytes || 0), 0);
+    if (totalOutputBytes > MAX_ZIP_SIZE_BYTES) {
+      setNotice(`ZIP is limited to ${formatBytes(MAX_ZIP_SIZE_BYTES)}. Download these files individually instead.`);
+      trackEvent('zip_rejected', {
+        reason: 'zip_too_large',
+        file_count: finishedItems.length,
+        total_output_mb: Math.round(totalOutputBytes / (1024 * 1024)),
+        max_zip_mb: Math.round(MAX_ZIP_SIZE_BYTES / (1024 * 1024))
+      });
+      return;
+    }
+
+    zipBusyRef.current = true;
+    setIsZipping(true);
     setNotice('Creating ZIP archive...');
     const zip = new JSZip();
     const names = new Set();
 
     try {
-      await Promise.all(finishedItems.map(async (item) => {
+      for (const item of finishedItems) {
         const response = await fetch(item.downloadUrl);
         const blob = await response.blob();
         zip.file(uniqueArchiveName(item.outputName, names), blob);
-      }));
+      }
 
       const content = await zip.generateAsync({ type: 'blob' });
       const url = URL.createObjectURL(content);
@@ -91,22 +111,30 @@ export default function App() {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       setNotice(`ZIP archive created with ${finishedItems.length} files.`);
       trackEvent('download_clicked', { format: 'zip', file_count: finishedItems.length });
       trackEvent('zip_downloaded', { file_count: finishedItems.length });
     } catch (error) {
-      setNotice('Failed to create ZIP archive.');
+      setNotice('Failed to create ZIP archive. Try downloading the files individually.');
+      trackEvent('zip_failed', {
+        file_count: finishedItems.length,
+        total_output_mb: Math.round(totalOutputBytes / (1024 * 1024))
+      });
+    } finally {
+      zipBusyRef.current = false;
+      setIsZipping(false);
     }
   };
 
   const modeDescription = speedMode === 'fastest'
-    ? 'Recommended for most files. It tries the quickest route first and only re-encodes when needed.'
+    ? 'Tries a direct copy first, then H.264/AAC yuv420p. If playback fails, choose Best compatibility.'
     : 'Always exports H.264 video and AAC audio for wider playback support. Slower, and may change quality.';
 
+  const memoryNote = `Browser limit: ${formatBytes(MAX_FILE_SIZE_BYTES)} per file. Use Clear finished to release memory between batches.`;
   const largeFileNote = largestFile.file.size >= LARGE_FILE_THRESHOLD_BYTES
-    ? `Large file detected (${formatBytes(largestFile.file.size)}). Conversion may take longer in this tab.`
-    : 'Large videos can take longer because conversion happens in your browser.';
+    ? `Large file detected (${formatBytes(largestFile.file.size)}). ${memoryNote}`
+    : memoryNote;
 
   return (
     <div className="app-shell">
@@ -114,6 +142,7 @@ export default function App() {
       <div className="background-orb background-orb-b" />
 
       <button
+        type="button"
         className="theme-toggle"
         onClick={toggleTheme}
         aria-label="Toggle dark mode"
@@ -128,10 +157,10 @@ export default function App() {
           <ConverterPanel
             isDragging={isDragging}
             setIsDragging={setIsDragging}
-            handleDrop={(e) => {
-              e.preventDefault();
+            handleDrop={(event) => {
+              event.preventDefault();
               setIsDragging(false);
-              addFiles(e.dataTransfer.files, ACCEPT_PATTERN);
+              if (!controlsLocked) addFiles(event.dataTransfer.files, ACCEPT_PATTERN);
             }}
             speedMode={speedMode}
             setSpeedMode={(mode) => {
@@ -139,11 +168,13 @@ export default function App() {
               setSpeedMode(mode);
             }}
             isBusy={isBusy}
+            isZipping={isZipping}
             queuedCount={queuedCount}
             hasItems={queue.length > 0}
-            onAddFiles={(files) => addFiles(files, ACCEPT_PATTERN)}
-            onStartConversion={() => startConversion(speedMode)}
+            onAddFiles={(files) => { if (!controlsLocked) addFiles(files, ACCEPT_PATTERN); }}
+            onStartConversion={() => { if (!controlsLocked) startConversion(speedMode); }}
             onClearQueue={clearQueue}
+            onClearFinished={clearFinished}
             onDownloadAll={handleDownloadAll}
             doneCount={doneCount}
             modeDescription={modeDescription}
@@ -170,7 +201,7 @@ export default function App() {
                     key={item.id}
                     item={item}
                     index={index}
-                    isBusy={isBusy}
+                    controlsLocked={controlsLocked}
                     onRemove={removeItem}
                   />
                 ))
