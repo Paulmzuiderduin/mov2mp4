@@ -329,10 +329,16 @@ assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
 assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
   '  Stream #0:0[0x1](und): Video: hevc (Main) (hvc1 / 0x31637668), yuv420p(tv), 160x120',
   '  Stream #0:1[0x2](und): Audio: aac (LC) (mp4a / 0x6134706D), 44100 Hz, stereo'
-])), true, '8-bit HEVC/AAC may be stream-copied');
+])), false, 'HEVC must be rejected for cross-browser compatibility');
 assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
   '  Stream #0:0[0x1](und): Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv), 160x120'
 ])), false, '10-bit HEVC must be rejected');
+assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
+  '  Stream #0:0[0x1](und): Video: vp9 (Profile 0) (vp09 / 0x39307076), yuv420p(tv), 160x120'
+])), false, 'VP9 must be rejected for cross-browser MP4 compatibility');
+assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
+  '  Stream #0:0[0x1](und): Video: av1 (Main) (av01 / 0x31307661), yuv420p(tv), 160x120'
+])), false, 'AV1 must be rejected for cross-browser MP4 compatibility');
 assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
   '  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 160x120',
   '  Stream #0:1[0x2](und): Audio: pcm_s16le, 44100 Hz, stereo'
@@ -340,7 +346,7 @@ assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
 assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
   '  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 160x120',
   '  Stream #0:1[0x2](und): Audio: mp3, 44100 Hz, stereo'
-])), true, 'MP3 audio is browser-playable');
+])), false, 'MP3 audio must be rejected for cross-browser MP4 compatibility');
 assert.equal(browserCompatibleStreamInfo(parseStreamInfo([
   '  Stream #0:0[0x1](und): Video: h264 (High) (avc1 / 0x31637661), yuv420p, 160x120',
   '  Stream #0:2[0x3](und): Subtitle: mov_text'

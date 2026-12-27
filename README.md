@@ -8,7 +8,7 @@ Browsergebaseerde converter voor `mov2mp4.paulzuiderduin.com`.
 - Zet bestanden om naar `.mp4` (H.264/AAC)
 - Lokale conversie in de browser (geen upload)
 - Download per bestand na conversie
-- Fastest modus: direct stream copy alleen wanneer de codecs browsercompatibel zijn (geverifieerd via de ffmpeg-log); anders automatische H.264/AAC re-encode
+- Fastest modus: direct stream copy alleen voor geverifieerde H.264-video en AAC-audio; andere codecs krijgen automatisch een H.264/AAC re-encode
 - Fallback-ketens met extra H.264/AAC-profielen (andere preset/crf) als een encode faalt
 
 ## Stack

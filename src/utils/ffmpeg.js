@@ -198,8 +198,10 @@ export function parseStreamInfo(logLines) {
   return streams.length ? { streams } : null;
 }
 
-const BROWSER_VIDEO_CODECS = new Set(['h264', 'hevc', 'vp9', 'av1']);
-const BROWSER_AUDIO_CODECS = new Set(['aac', 'mp3']);
+// Keep the cross-browser target conservative: H.264 video and AAC audio.
+// HEVC/VP9/AV1 and MP3 support varies too much between browsers and MP4 containers.
+const BROWSER_VIDEO_CODECS = new Set(['h264']);
+const BROWSER_AUDIO_CODECS = new Set(['aac']);
 // 10-bit and 4:2:2/4:4:4 profiles (High 10, Main 10, High 4:2:2, ...) decode in few browsers.
 const HIGH_BIT_DEPTH_PROFILE = /\b10\b|4:2:2|4:4:4/i;
 
