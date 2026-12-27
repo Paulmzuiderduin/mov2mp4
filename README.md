@@ -8,7 +8,8 @@ Browsergebaseerde converter voor `mov2mp4.paulzuiderduin.com`.
 - Zet bestanden om naar `.mp4` (H.264/AAC)
 - Lokale conversie in de browser (geen upload)
 - Download per bestand na conversie
-- Fallback codec-profiel als de primaire encode faalt
+- Fastest modus: direct stream copy alleen wanneer de codecs browsercompatibel zijn (geverifieerd via de ffmpeg-log); anders automatische H.264/AAC re-encode
+- Fallback-ketens met extra H.264/AAC-profielen (andere preset/crf) als een encode faalt
 
 ## Stack
 
@@ -23,6 +24,15 @@ Browsergebaseerde converter voor `mov2mp4.paulzuiderduin.com`.
 npm install
 npm run dev
 ```
+
+## Tests
+
+```bash
+npm test
+```
+
+- `tests/policy.mjs`: pure checks voor limieten, stop-redenen, foutclassificatie en helpers.
+- `tests/conversion.mjs`: draait de echte ffmpeg.wasm-core en heeft daarom de systeem-`ffmpeg`- en `ffprobe`-binaries op `PATH` nodig (fixtures genereren en output-streams verifiëren).
 
 ## Deploy-doel
 

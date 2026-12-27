@@ -9,6 +9,7 @@ export class ConversionError extends Error {
     stage = 'conversion',
     fatal = false,
     cancelled = false,
+    outputMemoryLimit = false,
     attempts = [],
     cause = null
   } = {}) {
@@ -17,6 +18,7 @@ export class ConversionError extends Error {
     this.stage = stage;
     this.fatal = fatal;
     this.cancelled = cancelled;
+    this.outputMemoryLimit = outputMemoryLimit;
     this.attempts = attempts;
     if (cause) this.cause = cause;
   }
@@ -35,7 +37,8 @@ export async function createFFmpeg(progressHandler, onCreated = () => {}) {
 
 export function normalizeErrorMessage(error) {
   if (error instanceof Error && error.message) return error.message;
-  if (typeof error === 'string' && error.trim()) return error;
+  if (typeof error === 'string') return error.trim() ? error : 'Unknown conversion error.';
+  if (error === null || error === undefined) return 'Unknown conversion error.';
   try {
     const serialized = JSON.stringify(error);
     if (serialized && serialized !== '{}') return serialized;
@@ -157,7 +160,9 @@ export function buildFriendlyErrorSummary(message, speedMode) {
     return 'This file or batch is too heavy for the browser. Clear finished files, try a smaller batch, or use a native converter.';
   }
   if (category === 'unsupported_or_invalid_source_media') {
-    return 'This MOV is damaged or uses an unsupported codec. Try another export of the video or Best compatibility mode.';
+    return speedMode === 'balanced'
+      ? 'This MOV is damaged or uses an unsupported codec. Try another export of the video or a native converter.'
+      : 'This MOV is damaged or uses an unsupported codec. Try another export of the video or Best compatibility mode.';
   }
   if (category === 'output_file_not_created') {
     return 'This file could not be turned into a usable MP4 in the browser.';
@@ -166,6 +171,53 @@ export function buildFriendlyErrorSummary(message, speedMode) {
     return 'This file could not be converted with the current settings. Try Best compatibility mode for a slower but more compatible export.';
   }
   return 'This file could not be converted in the browser. Try a shorter clip or another browser.';
+}
+
+// The pinned @ffmpeg/core build has --disable-programs, so ffprobe is unavailable.
+// Instead we run `ffmpeg -i <output>` (no output file): ffmpeg prints the input
+// stream info to the log and exits non-zero. These helpers parse those log lines.
+// Codec names are identified by ffmpeg from the bitstream, not only the container tag.
+export function parseStreamInfo(logLines) {
+  const streams = [];
+  for (const line of logLines) {
+    const video = /Video:\s*([a-zA-Z0-9_]+)(?:\s*\(([^)]*)\))?/.exec(line);
+    if (video) {
+      streams.push({ kind: 'video', codec: video[1].toLowerCase(), profile: video[2] || '' });
+      continue;
+    }
+    const audio = /Audio:\s*([a-zA-Z0-9_]+)(?:\s*\(([^)]*)\))?/.exec(line);
+    if (audio) {
+      streams.push({ kind: 'audio', codec: audio[1].toLowerCase(), profile: audio[2] || '' });
+      continue;
+    }
+    if (/Stream #\d+:\d+/.test(line)) {
+      // A stream line that is neither video nor audio (subtitle, data, ...).
+      streams.push({ kind: 'other', codec: '', profile: '' });
+    }
+  }
+  return streams.length ? { streams } : null;
+}
+
+const BROWSER_VIDEO_CODECS = new Set(['h264', 'hevc', 'vp9', 'av1']);
+const BROWSER_AUDIO_CODECS = new Set(['aac', 'mp3']);
+// 10-bit and 4:2:2/4:4:4 profiles (High 10, Main 10, High 4:2:2, ...) decode in few browsers.
+const HIGH_BIT_DEPTH_PROFILE = /\b10\b|4:2:2|4:4:4/i;
+
+export function browserCompatibleStreamInfo(info) {
+  if (!info || !Array.isArray(info.streams) || !info.streams.length) return false;
+  const videos = info.streams.filter((stream) => stream.kind === 'video');
+  if (!videos.length) return false;
+  for (const stream of info.streams) {
+    if (stream.kind === 'video') {
+      if (!BROWSER_VIDEO_CODECS.has(stream.codec)) return false;
+      if (stream.profile && HIGH_BIT_DEPTH_PROFILE.test(stream.profile)) return false;
+    } else if (stream.kind === 'audio') {
+      if (!BROWSER_AUDIO_CODECS.has(stream.codec)) return false;
+    } else {
+      return false;
+    }
+  }
+  return true;
 }
 
 export async function tryCommands(ffmpeg, commands, getLogTail, onAttempt = () => {}, isCancelled = () => false) {
@@ -193,7 +245,28 @@ export async function tryCommands(ffmpeg, commands, getLogTail, onAttempt = () =
       });
     }
 
-    if (code === 0) return command.label;
+    if (code === 0) {
+      // A plan can carry a verify hook (used for stream copy): the command may
+      // succeed while producing output no browser can play. A failed verification
+      // is recorded in the attempt history and the chain continues.
+      if (typeof command.verify === 'function') {
+        let verified = false;
+        try {
+          verified = await command.verify();
+        } catch (verifyError) {
+          verified = false;
+        }
+        if (!verified) {
+          attempts.push({
+            label: command.label,
+            code,
+            message: `${command.label} succeeded, but the output streams are not browser-playable; trying the next plan.`
+          });
+          continue;
+        }
+      }
+      return command.label;
+    }
 
     const tail = getLogTail();
     const message = tail
@@ -209,7 +282,7 @@ export async function tryCommands(ffmpeg, commands, getLogTail, onAttempt = () =
   throw new ConversionError(combinedMessage(), { attempts });
 }
 
-export function buildConversionPlans(inputName, outputName, speedMode) {
+export function buildConversionPlans(inputName, outputName, speedMode, { verifyOutput = null } = {}) {
   const directCopy = {
     label: 'Direct stream copy (no re-encode)',
     args: [
@@ -226,7 +299,10 @@ export function buildConversionPlans(inputName, outputName, speedMode) {
       '-movflags',
       '+faststart',
       outputName
-    ]
+    ],
+    // Stream copy can succeed with codecs no browser can play (ProRes, MJPEG,
+    // 10-bit H.264/HEVC, ...). Verify the output and fall through when needed.
+    ...(verifyOutput ? { verify: verifyOutput } : {})
   };
 
   if (speedMode === 'fastest') {
@@ -263,7 +339,7 @@ export function buildConversionPlans(inputName, outputName, speedMode) {
         ]
       },
       {
-        label: 'Fast fallback (MPEG4/AAC)',
+        label: 'Fast fallback (H.264/AAC veryfast)',
         args: [
           '-i',
           inputName,
@@ -274,17 +350,19 @@ export function buildConversionPlans(inputName, outputName, speedMode) {
           '-sn',
           '-dn',
           '-c:v',
-          'mpeg4',
+          'libx264',
           '-pix_fmt',
           'yuv420p',
           '-vf',
           'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-          '-q:v',
-          '7',
+          '-preset',
+          'veryfast',
+          '-crf',
+          '23',
           '-c:a',
           'aac',
           '-b:a',
-          '96k',
+          '128k',
           '-movflags',
           '+faststart',
           outputName
@@ -293,13 +371,22 @@ export function buildConversionPlans(inputName, outputName, speedMode) {
     ];
   }
 
-  return [{
-    label: 'Compatibility export (H.264/AAC)',
-    args: ['-i', inputName, '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
-      '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
-      '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '128k',
-      '-movflags', '+faststart', outputName]
-  }];
+  return [
+    {
+      label: 'Compatibility export (H.264/AAC)',
+      args: ['-i', inputName, '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-preset', 'veryfast', '-crf', '22', '-c:a', 'aac', '-b:a', '128k',
+        '-movflags', '+faststart', outputName]
+    },
+    {
+      label: 'Compatibility fallback (H.264/AAC ultrafast)',
+      args: ['-i', inputName, '-map', '0:v:0', '-map', '0:a?', '-sn', '-dn',
+        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2',
+        '-preset', 'ultrafast', '-crf', '28', '-c:a', 'aac', '-b:a', '96k',
+        '-movflags', '+faststart', outputName]
+    }
+  ];
 }
 
 export function getOverviewStatus(engineStatus, isBusy, queueLength, queuedCount, doneCount, activeFileName) {

@@ -30,3 +30,34 @@ export function getBatchStopReason({
   if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) return 'consecutive_failures';
   return '';
 }
+
+// Checked after readFile but before the output is retained as a Blob/object URL,
+// so a batch never grows past the retained-output limit.
+export function exceedsRetainedOutputLimit(retainedBytes, newBytes) {
+  if (!Number.isFinite(retainedBytes) || !Number.isFinite(newBytes) || newBytes <= 0) return false;
+  return retainedBytes + newBytes > MAX_RETAINED_OUTPUT_BYTES;
+}
+
+export function getBatchStopNotice({
+  stopReason,
+  remainingCount = 0,
+  engineLoadFailed = false
+} = {}) {
+  const files = (count) => `${count} file${count === 1 ? '' : 's'}`;
+  const remaining = remainingCount > 0
+    ? ` ${files(remainingCount)} ${remainingCount === 1 ? 'remains' : 'remain'} queued.`
+    : '';
+
+  if (stopReason === 'output_memory_limit') {
+    return remainingCount > 0
+      ? `Memory limit reached. Use Clear finished to release completed files, then continue the remaining ${files(remainingCount)}.`
+      : 'Memory limit reached. Use Clear finished before starting another batch.';
+  }
+  if (stopReason === 'consecutive_failures') {
+    return `Conversion paused after ${MAX_CONSECUTIVE_FAILURES} consecutive failures. Review the technical details or remove problem files before continuing.`;
+  }
+  if (engineLoadFailed) {
+    return `The converter could not start in this browser.${remaining} Refresh the page and try again.`;
+  }
+  return `The converter was reset after a fatal error.${remaining} Review the technical details before retrying.`;
+}

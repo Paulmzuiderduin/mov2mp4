@@ -74,7 +74,7 @@ export default function App() {
   );
 
   const handleDownloadAll = async () => {
-    if (controlsLocked) return;
+    if (controlsLocked || zipBusyRef.current) return;
     const finishedItems = queue.filter((item) => item.status === 'done' && item.downloadUrl);
     if (finishedItems.length === 0) return;
 
@@ -128,7 +128,7 @@ export default function App() {
   };
 
   const modeDescription = speedMode === 'fastest'
-    ? 'Tries a direct copy first, then H.264/AAC yuv420p. If playback fails, choose Best compatibility.'
+    ? 'Tries a direct copy first when the codecs are browser-compatible, then H.264/AAC yuv420p. If playback fails, choose Best compatibility.'
     : 'Always exports H.264 video and AAC audio for wider playback support. Slower, and may change quality.';
 
   const memoryNote = `Browser limit: ${formatBytes(MAX_FILE_SIZE_BYTES)} per file. Use Clear finished to release memory between batches.`;

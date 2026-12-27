@@ -7,6 +7,8 @@ import {
   normalizeErrorMessage,
   buildFriendlyErrorSummary,
   classifyConversionError,
+  parseStreamInfo,
+  browserCompatibleStreamInfo,
   ConversionError,
   toConversionError
 } from '../utils/ffmpeg';
@@ -15,10 +17,11 @@ import { trackEvent } from '../utils/analytics';
 import {
   MAX_FILE_SIZE_BYTES,
   MAX_RETAINED_OUTPUT_BYTES,
-  MAX_CONSECUTIVE_FAILURES,
   getFileRejectionReason,
   getRetainedOutputBytes,
-  getBatchStopReason
+  getBatchStopReason,
+  getBatchStopNotice,
+  exceedsRetainedOutputLimit
 } from '../utils/conversionPolicy';
 
 export function useFFmpegQueue() {
@@ -205,7 +208,20 @@ export function useFFmpegQueue() {
       return `Last ffmpeg logs: ${lines.slice(-10).join(' | ')}`;
     };
 
-    const plans = buildConversionPlans(inputName, outputName, currentSpeedMode);
+    // Verify a stream-copied output before accepting it: the pinned core build has
+    // no ffprobe (--disable-programs), so `ffmpeg -i <output>` prints the stream
+    // info to the log instead (it exits non-zero because no output file is given).
+    const plans = buildConversionPlans(inputName, outputName, currentSpeedMode, {
+      verifyOutput: async () => {
+        ffmpegLogRef.current = [];
+        try {
+          await ffmpeg.exec(['-i', outputName]);
+        } catch (error) {
+          return false;
+        }
+        return browserCompatibleStreamInfo(parseStreamInfo(ffmpegLogRef.current));
+      }
+    });
 
     try {
       setStage('Reading video');
@@ -214,6 +230,11 @@ export function useFFmpegQueue() {
         inputData = await fetchFile(item.file);
       } catch (error) {
         throw toConversionError(error, { stage: 'input_read' });
+      }
+      // fetchFile uses an internal FileReader that cannot be aborted; stop before
+      // writing to an engine that cancelConversion may already have terminated.
+      if (cancelledRef.current) {
+        throw new ConversionError('Conversion cancelled', { cancelled: true });
       }
       try {
         await ffmpeg.writeFile(inputName, inputData);
@@ -241,6 +262,15 @@ export function useFFmpegQueue() {
       if (!(data instanceof Uint8Array) || data.byteLength === 0) {
         throw new ConversionError(logTail() ? `No output produced. ${logTail()}` : 'No output produced.', {
           stage: 'output_read'
+        });
+      }
+
+      // Refuse to retain the output before creating the Blob/object URL, so the
+      // batch never grows past the retained-output limit.
+      if (exceedsRetainedOutputLimit(context.retainedOutputBytes, data.byteLength)) {
+        throw new ConversionError('Output exceeds the batch memory limit and was not retained.', {
+          stage: 'output_read',
+          outputMemoryLimit: true
         });
       }
 
@@ -337,6 +367,7 @@ export function useFFmpegQueue() {
     let attemptedCount = 0;
     let consecutiveFailures = 0;
     let stopReason = '';
+    let engineLoadFailed = false;
 
     try {
       for (const id of pendingIds) {
@@ -361,7 +392,8 @@ export function useFFmpegQueue() {
           const result = await runConversionForItem(item, currentSpeedMode, {
             batchId,
             attemptId,
-            attemptNumber
+            attemptNumber,
+            retainedOutputBytes
           });
           consecutiveFailures = 0;
           retainedOutputBytes += result.outputBytes;
@@ -375,6 +407,27 @@ export function useFFmpegQueue() {
           }
 
           const details = normalizeErrorMessage(conversionError);
+          if (conversionError.stage === 'engine_load' && !ffmpegRef.current) {
+            engineLoadFailed = true;
+          }
+
+          if (conversionError.outputMemoryLimit) {
+            updateQueue((prev) => prev.map((entry) =>
+              entry.id === id
+                ? {
+                    ...entry,
+                    status: 'error',
+                    error: 'Memory limit reached. Use Clear finished to release completed files, then retry this file.',
+                    errorDetails: details,
+                    progress: 0,
+                    attemptCount: attemptNumber
+                  }
+                : entry
+            ));
+            stopReason = 'output_memory_limit';
+            break;
+          }
+
           const fatal = conversionError.fatal === true;
           consecutiveFailures += 1;
           trackEvent('conversion_failed', {
@@ -414,9 +467,14 @@ export function useFFmpegQueue() {
         if (stopReason) break;
       }
     } finally {
-      const remainingCount = Math.max(0, pendingIds.length - attemptedCount);
+      const remainingCount = queueRef.current.filter(
+        (entry) => entry.status === 'queued' || entry.status === 'error'
+      ).length;
       if (stopReason) {
-        resetEngine('idle', 'Converter reset. Review the queue before retrying.');
+        // Preserve an engine-load failure as 'error'; only reset a still-live engine.
+        if (ffmpegRef.current) {
+          resetEngine('idle', 'Converter reset. Review the queue before retrying.');
+        }
         if (remainingCount > 0) {
           trackEvent('conversion_paused', {
             batch_id: batchId,
@@ -426,16 +484,7 @@ export function useFFmpegQueue() {
             retained_output_mb: Math.round(retainedOutputBytes / (1024 * 1024))
           });
         }
-
-        if (stopReason === 'output_memory_limit') {
-          setNotice(remainingCount > 0
-            ? `Memory limit reached. Use Clear finished to release completed files, then continue the remaining ${remainingCount} file${remainingCount === 1 ? '' : 's'}.`
-            : 'Memory limit reached. Use Clear finished before starting another batch.');
-        } else if (stopReason === 'consecutive_failures') {
-          setNotice(`Conversion paused after ${MAX_CONSECUTIVE_FAILURES} consecutive failures. Review the technical details or remove problem files before continuing.`);
-        } else {
-          setNotice(`The converter was reset after a fatal error.${remainingCount > 0 ? ` ${remainingCount} file${remainingCount === 1 ? '' : 's'} remain queued.` : ''} Review the technical details before retrying.`);
-        }
+        setNotice(getBatchStopNotice({ stopReason, remainingCount, engineLoadFailed }));
       }
       activeItemIdRef.current = null;
       activeBatchIdRef.current = null;
